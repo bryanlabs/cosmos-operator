@@ -7,6 +7,9 @@ on:
     branches:
       - '**'
 
+permissions:
+  contents: read
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
@@ -74,14 +77,17 @@ jobs:
           build-args: VERSION=${{ steps.meta.outputs.version }}
 
       - name: Run Trivy vulnerability scanner
+        env:
+          TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          IMAGE_REF: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
         run: |
-          for i in {1..3}; do
-            if docker run --rm aquasec/trivy:latest image --exit-code 0 --severity CRITICAL,HIGH --ignore-unfixed ${{ fromJSON(steps.meta.outputs.json).tags[0] }}; then
-              break
-            elif [ $i -lt 3 ]; then
-              echo "Retrying in 60 seconds..."
-              sleep 60
-            else
-              exit 1
-            fi
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          trivy() { docker run --rm -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" "$TRIVY_IMAGE" "$@"; }
+          for i in 1 2 3; do
+            trivy image --download-db-only && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "Retrying the vulnerability DB download in 60 seconds..."
+            sleep 60
           done
+          trivy image --skip-db-update --exit-code 0 --severity HIGH --ignore-unfixed "$IMAGE_REF"
+          trivy image --skip-db-update --exit-code 1 --severity CRITICAL --ignore-unfixed "$IMAGE_REF"
