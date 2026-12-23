@@ -117,6 +117,13 @@ func (pc PodControl) Reconcile(
 	}
 
 	diffedUpdates := diffed.Updates()
+	if updatesHeld(crd) {
+		pending := len(diffedUpdates)
+		diffedUpdates = chainImageUpdates(pods.Items, diffedUpdates)
+		if held := pending - len(diffedUpdates); held > 0 {
+			reporter.Debug("Holding pod updates", "count", held)
+		}
+	}
 	if len(diffedUpdates) > 0 {
 		var (
 			updatedPods                      = 0

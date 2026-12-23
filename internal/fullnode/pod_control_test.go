@@ -10,6 +10,7 @@ import (
 	"github.com/bryanlabs/cosmos-operator/internal/kube"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -737,6 +738,49 @@ func TestPodControl_Reconcile(t *testing.T) {
 
 		require.Zero(t, mClient.CreateCount)
 		require.Equal(t, 2, mClient.DeleteCount)
+	})
+
+	t.Run("hold updates", func(t *testing.T) {
+		for _, tt := range []struct {
+			Name        string
+			Annotation  string
+			ChainImage  string
+			WantDeletes int
+		}{
+			{"template change is held", "true", "image", 0},
+			{"chain image change still rolls", "true", "new-image", 2},
+			{"false does not hold", "false", "image", 2},
+			{"malformed does not hold", "yes please", "image", 2},
+		} {
+			crd := defaultCRD()
+			crd.Name = "hub"
+			crd.Namespace = namespace
+			crd.Annotations = map[string]string{holdUpdatesAnnotation: tt.Annotation}
+			crd.Spec.Replicas = 1
+			crd.Spec.ChainSpec = cosmosv1.ChainSpec{Versions: []cosmosv1.ChainVersion{{Image: "image"}}}
+			crd.Spec.AdditionalVersionedPods = []cosmosv1.AdditionalPodSpec{
+				{
+					Name:    "metrics",
+					PodSpec: corev1.PodSpec{Containers: []corev1.Container{{Name: "metrics", Image: "metrics:v1"}}},
+				},
+			}
+
+			pods, err := BuildPods(&crd, nil)
+			require.NoError(t, err, tt.Name)
+			mClient := newMockPodClient(diff.New(nil, pods).Creates())
+			syncInfo := map[string]*cosmosv1.SyncInfoPodStatus{"hub-0": {InSync: ptr(true)}}
+
+			crd.Spec.PodTemplate.Resources = corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("123m")},
+			}
+			crd.Spec.AdditionalVersionedPods[0].PodSpec.Containers[0].Image = "metrics:v2"
+			crd.Spec.ChainSpec.Versions[0].Image = tt.ChainImage
+
+			requeue, err := NewPodControl(mClient, nil).Reconcile(ctx, nopReporter, &crd, nil, syncInfo)
+			require.NoError(t, err, tt.Name)
+			require.False(t, requeue, tt.Name)
+			require.Equal(t, tt.WantDeletes, mClient.DeleteCount, tt.Name)
+		}
 	})
 
 	t.Run("version mismatch with unreachable pod", func(t *testing.T) {
