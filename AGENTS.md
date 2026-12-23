@@ -44,6 +44,12 @@ Work lands on `main`; releases are `vX.Y.Z` tags built by `.github/workflows/rel
   - p2p Services set `publishNotReadyAddresses`, so a network-wide halt does not drop peers.
   Only opt in chains that produce blocks steadily; an idle chain with `create_empty_blocks=false`
   would flap.
+- **Held pod updates** (v0.28.0, opt-in per CR with the annotation
+  `cosmos.bryanlabs.net/hold-updates: "true"`, code in `internal/fullnode/hold_updates.go`). Running
+  pods keep running through an operator, toolkit or template change, so a long job reading them is
+  not cut off. A new chain image still rolls, and a pod recreated for any other reason comes up
+  current. Remove the annotation to let the waiting changes roll. It must be on the CR before a new
+  operator starts, or that operator's first reconcile rolls the pods.
 - Multi-version rollout via `--label-selector=cosmos-operator-version=<tag>` so several operator
   instances can watch disjoint CR sets (see `DEPLOYMENT_PLAN_v0.25.0.md`).
 
@@ -57,7 +63,7 @@ Work lands on `main`; releases are `vX.Y.Z` tags built by `.github/workflows/rel
 - `config/` — CRD bases, manager Deployment, RBAC, samples. `docs/` — architecture + runbooks.
 
 ## Build & deploy
-- `Dockerfile`: 3-stage (rocksdb libs, then `golang:1.23-alpine` CGO build with `rocksdb pebbledb`
+- `Dockerfile`: 3-stage (rocksdb libs, then `golang:1.26.12-alpine3.24` CGO build with `rocksdb pebbledb`
   build tags, then `scratch`). Version injected via ldflags into `internal/version`.
   `local.Dockerfile` is the native-arch dev build.
 - Image `ghcr.io/bryanlabs/cosmos-operator`. Build amd64 with `--builder worker1`
