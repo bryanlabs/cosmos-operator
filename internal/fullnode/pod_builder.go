@@ -328,7 +328,7 @@ const (
 	nodeKeyDir   = workDir + "/.node-key"
 	// Pinned by digest so a reschedule can never pull different code. Bump the tag and digest
 	// together, taking the digest from `crane digest`.
-	infraToolImage = "ghcr.io/bryanlabs/infra-toolkit:v0.1.6@sha256:6cadc1549abfa78aff9b90b77c0b18bf318a2966be46733a9cc2a339791ae0b5"
+	infraToolImage = "ghcr.io/bryanlabs/infra-toolkit:v0.1.13@sha256:09694bdade9ec4ffd914bcce27f0a99ac8ab3d971e6419dff877346995137a47"
 
 	// Necessary for statesync
 	systemTmpDir = "/tmp"
