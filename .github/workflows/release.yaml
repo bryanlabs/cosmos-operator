@@ -10,12 +10,7 @@ on:
 permissions:
   contents: read
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
-
 jobs:
-  # Publishing an image should mean the code passed its tests, so this gates the build below.
   test:
     runs-on: ubuntu-latest
     steps:
@@ -32,62 +27,7 @@ jobs:
 
   build-and-push-image:
     needs: test
-    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to the Container registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata (tags, labels) for Docker
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            # set latest tag for default branch
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=tag
-            type=ref,event=branch
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          file: Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: VERSION=${{ steps.meta.outputs.version }}
-
-      - name: Run Trivy vulnerability scanner
-        env:
-          TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
-          IMAGE_REF: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/trivy-cache"
-          trivy() { docker run --rm -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" "$TRIVY_IMAGE" "$@"; }
-          for i in 1 2 3; do
-            trivy image --download-db-only && break
-            [ "$i" -lt 3 ] || exit 1
-            echo "Retrying the vulnerability DB download in 60 seconds..."
-            sleep 60
-          done
-          trivy image --skip-db-update --exit-code 0 --severity HIGH --ignore-unfixed "$IMAGE_REF"
-          trivy image --skip-db-update --exit-code 1 --severity CRITICAL --ignore-unfixed "$IMAGE_REF"
+    uses: ./.github/workflows/publish-image.yaml

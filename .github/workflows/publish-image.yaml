@@ -1,0 +1,114 @@
+name: Publish scanned image
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-scan-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=ref,event=branch
+
+      # Keep both architectures local until every scan succeeds. Publishing must
+      # load these exact archives, never rebuild or scan a mutable registry tag.
+      - name: Build amd64 archive
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          file: Dockerfile
+          push: false
+          outputs: type=docker,dest=${{ runner.temp }}/image-amd64.tar
+          tags: local/cosmos-operator:amd64
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+
+      - name: Build arm64 archive
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          file: Dockerfile
+          push: false
+          outputs: type=docker,dest=${{ runner.temp }}/image-arm64.tar
+          tags: local/cosmos-operator:arm64
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+
+      - name: Scan both archives before publishing
+        env:
+          TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          trivy() {
+            docker run --rm \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+              -v "$RUNNER_TEMP:/artifacts:ro" \
+              "$TRIVY_IMAGE" "$@"
+          }
+          for i in 1 2 3; do
+            trivy image --download-db-only && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "Retrying the vulnerability DB download in 60 seconds..."
+            sleep 60
+          done
+          for arch in amd64 arm64; do
+            trivy image --input "/artifacts/image-$arch.tar" --skip-db-update --exit-code 0 --severity HIGH --ignore-unfixed
+            trivy image --input "/artifacts/image-$arch.tar" --skip-db-update --exit-code 1 --severity CRITICAL --ignore-unfixed
+          done
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish scanned archives and multi-architecture manifest
+        env:
+          RELEASE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          image="$REGISTRY/${IMAGE_NAME,,}"
+          refs=()
+          for arch in amd64 arm64; do
+            docker load --input "$RUNNER_TEMP/image-$arch.tar"
+            ref="$image:scan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$arch"
+            docker tag "local/cosmos-operator:$arch" "$ref"
+            docker push "$ref"
+            refs+=("$ref")
+          done
+          tags=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && tags+=(--tag "$tag")
+          done <<< "$RELEASE_TAGS"
+          [ "${#tags[@]}" -gt 0 ]
+          docker buildx imagetools create "${tags[@]}" "${refs[@]}"

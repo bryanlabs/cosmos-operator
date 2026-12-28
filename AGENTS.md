@@ -70,6 +70,13 @@ Work lands on `main`; releases are `vX.Y.Z` tags built by `.github/workflows/rel
   (the shared BuildKit on worker-1; see the `image-build` skill).
 - Make targets: `make manifests generate test build`, `make docker-build` / `docker-push`,
   `make deploy IMG=...`, `make deploy-prerelease`.
+- Both automatic and manual release workflows require unit and envtest suites before calling
+  `.github/workflows/publish-image.yaml`. It builds local amd64 and arm64 Docker archives, scans
+  both with the pinned Trivy image, then loads and publishes those exact archives and assembles
+  the multi-architecture manifest. No registry login or image push precedes the scans. The existing
+  policy remains: report fixable HIGH findings and block fixable CRITICAL findings; scanner or DB
+  download failures also block publishing. Run local structural checks with PyYAML installed:
+  `python3 -m unittest discover -s hack -p 'test_*.py'`. These checks do not build or publish.
 
 ## Gotchas
 - Go module path is `bryanlabs`, not `strangelove`; keep imports consistent.
